@@ -7,3 +7,4 @@ arch
 matplotlib
 lxml
 streamlit>=1.68
+pypdf

@@ -82,7 +82,47 @@ python -m venv .venv
 .\.venv\Scripts\python.exe modelo_btc_macro.py --fedwatch="-25:0,0:2,25:93,50:5" --fecha-fedwatch=2026-12-02
 ```
 
-**Panel web local** ([app.py](app.py)): muestra los mismos resultados en el navegador, con las probabilidades FedWatch editables en la barra lateral. Abre http://localhost:8501.
+**Panel web local** ([app.py](app.py)): abre http://localhost:8501 en una pantalla de inicio para elegir qué analizar. El menú de arriba cambia de página en cualquier momento.
+
+- **Inversión** ([app_pages/inversion.py](app_pages/inversion.py)), con dos secciones:
+  - **S&P 500:** precio con SMA50/200 y cruces, distancia al máximo histórico, rendimiento por año y mercados bajistas desde 1954. Son precios de cierre, sin dividendos.
+  - **Warren Buffett:** las leyes de Buffett, el buscador de oportunidades que las aplica al S&P 500, resultados de Berkshire frente al S&P 500 desde 1965 (tabla oficial del último informe anual), buscador en las cartas, los informes y el libro, y enlaces a cada original.
+- **BTC** ([app_pages/btc.py](app_pages/btc.py)): el panel del modelo, descrito más abajo.
+
+**Base de datos de Berkshire** ([berkshire.py](berkshire.py)): descarga de berkshirehathaway.com las cartas a los accionistas (desde 1977) y los informes anuales completos (desde 1995; el sitio no publica los anteriores). Quedan en `datos/berkshire/`, fuera de git: los originales en `cartas/` e `informes/`, y el texto de cada página en `berkshire.db` (SQLite con búsqueda de texto completo). La primera descarga tarda unos minutos y ocupa unos 80 MB; después solo baja lo que falte. También se puede hacer desde el panel, en Documentos → "Buscar documentos nuevos".
+
+```powershell
+.\.venv\Scripts\python.exe berkshire.py
+```
+
+La misma base guarda libros en PDF que tengas, para buscarlos junto a las cartas. El PDF se copia a `datos/berkshire/libros/` y no se sube a git, porque estos libros tienen derechos de autor. Así se agregó *The Warren Buffett Way* (Robert G. Hagstrom, 2.ª ed., 2005):
+
+```powershell
+.\.venv\Scripts\python.exe berkshire.py --libro "C:\ruta\The-Warren-Buffett-Way.pdf" --titulo "The Warren Buffett Way (Robert G. Hagstrom, 2.ª ed.)" --anio 2005
+```
+
+**Leyes de Warren Buffett** ([leyes.py](leyes.py)): 18 leyes en 5 grupos (el negocio, los números, los directivos, el precio y la conducta del inversor). Cada ley trae qué dice, citas textuales de las cartas y del libro con su traducción, y cómo se comprueba: con una prueba automática del buscador de oportunidades o con preguntas para responder a mano. Las citas se ubican en la base al mostrarlas, así cada una enlaza a su página. `python leyes.py` revisa que todas estén textuales en su documento. Se armaron con búsquedas de texto completo y la lectura de los pasajes encontrados y de los capítulos centrales del libro, no con una lectura completa de los 80 documentos.
+
+**Buscador de oportunidades** ([oportunidades.py](oportunidades.py)): aplica a las empresas del S&P 500 las leyes que se miden con números, sobre 10 años de estados financieros de los informes 10-K:
+
+| Prueba | Criterio | Ley |
+|---|---|---|
+| Ganó todos los años | Utilidad neta positiva cada año | 4 |
+| ROE | Promedio ≥ 20 % y ningún año < 15 % (la prueba de la carta de 1987) | 5 |
+| Margen | Margen neto promedio ≥ la mediana de su sector | 3 |
+| Poca deuda | Deuda de largo plazo ≤ 3 años de utilidad (umbral propio: Buffett no dio un número) | 6 |
+| Ganancias del dueño | Utilidad + depreciación − inversión en activos fijos, positivas y crecientes | 7 |
+| Regla del dólar | El valor de mercado subió al menos lo retenido (utilidad − dividendos) | 8 |
+| No diluye | Igual o menos acciones que al inicio (ajustado por splits) | 10 |
+| Margen de seguridad | Precio al menos 25 % bajo el valor calculado (ajustable) | 12 |
+
+El valor son las ganancias del dueño descontadas en dos etapas, como en el libro: 10 años al crecimiento histórico (con tope, 10 % por defecto) y después un crecimiento final (3 % por defecto). La tasa es la del bono del Tesoro a 10 años, o 10 % si rinde menos de 7 % (la regla del libro). Quedan fuera los bancos, las aseguradoras y las inmobiliarias. Es un filtro para decidir qué estudiar, no una recomendación: los datos XBRL pueden tener errores, y lo que no se mide con números (entender el negocio, el foso, los directivos) se revisa con las preguntas de cada ley. La primera descarga tarda unos 3 minutos y queda en `datos/oportunidades/`, fuera de git; también se puede hacer desde el panel.
+
+```powershell
+.\.venv\Scripts\python.exe oportunidades.py
+```
+
+**Página BTC:** muestra los resultados del modelo en el navegador, con las probabilidades FedWatch editables en la barra lateral.
 
 - **Arriba**, los indicadores del día (con la tendencia de los últimos meses), las tarjetas de los 3 escenarios y el gráfico principal de la proyección.
 - **¿Se va cumpliendo?** El control sobre el gráfico elige el mes desde el que se proyectó. Con el mes actual, el gráfico compara el precio diario con la trayectoria y su banda ±1σ. Con un mes anterior, muestra qué proyectaba el modelo entonces frente a lo que pasó, más una línea con la macro que realmente ocurrió.
@@ -132,6 +172,12 @@ Antes de cada corrida, actualiza las probabilidades FedWatch, con `--fedwatch` o
 | Yahoo Finance | `BTC-USD`, `DX-Y.NYB` (DXY), `^MOVE` |
 | FRED (CSV público) | `DGS2`, `DGS5`, `DGS10`, `FEDFUNDS`, `DFEDTARU` (techo de la tasa objetivo), `M2SL` |
 | ALFRED (vintages de `CPIAUCSL`) | Fechas de publicación del IPC, con caché en `datos/cache/fechas_ipc.csv`. La primera corrida tarda unos minutos. |
+| Yahoo Finance (página Inversión) | `^GSPC` (S&P 500), `^VIX` |
+| berkshirehathaway.com | Cartas a los accionistas e informes anuales de Berkshire |
+| Wikipedia | Lista de empresas del S&P 500, con sector GICS y CIK |
+| SEC EDGAR (`companyfacts`, sin clave) | Estados financieros anuales de los informes 10-K (XBRL) |
+| Yahoo Finance (buscador de oportunidades) | Precios diarios y splits de las empresas del S&P 500 |
+| FRED (página Inversión) | `DGS10`, para la tasa de descuento |
 | Farside (página pública) | Flujos netos diarios de los ETF de BTC al contado, con caché diaria en `datos/cache/` |
 
 ### Qué calcula

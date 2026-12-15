@@ -1,5 +1,5 @@
 """
-Gráficos interactivos (Apache ECharts) del panel de Streamlit (app.py).
+Gráficos interactivos (Apache ECharts) del panel de Streamlit (app_pages/).
 
 Cada función devuelve (opción, alt): la opción de ECharts como dict, con los datos en un DataFrame dentro de
 `dataset.source` (Streamlit lo envía como Arrow y el botón "Show data" lo muestra como tabla), y una descripción
@@ -746,4 +746,186 @@ def precision_por_horizonte(prec, tema):
     }
     alt = (f"Backtest de {prec['Ancla'].nunique()} meses: a 12 meses el cierre real cayó dentro de la banda ±1σ en "
            f"{g['dentro'].iloc[-1]:.0%} de los casos y la dirección acertó en {g['direccion'].iloc[-1]:.0%}")
+    return opcion, alt
+
+
+# ------------------------------------------------------------------------------
+# Página Inversión: S&P 500 y Berkshire
+# ------------------------------------------------------------------------------
+def sp500_precio(h, tema, log=False):
+    """S&P 500 con sus medias de 50 y 200 días y los tramos en cruce de la muerte sombreados. `h` ya viene recortado
+    al periodo que se muestra."""
+    p = _pal(tema)
+    corta, larga = f"SMA{mb.SMA_CORTA}", f"SMA{mb.SMA_LARGA}"
+    df = (h[["Cierre", "SMA_C", "SMA_L"]].rename(columns={"Cierre": "S&P 500", "SMA_C": corta, "SMA_L": larga})
+          .round(1).rename_axis("Fecha").reset_index())
+    muerte = h["cruce_muerte"] == 1
+    tramos = [[{"xAxis": _iso(g.index[0])}, {"xAxis": _iso(g.index[-1])}]
+              for _, g in h[muerte].groupby((muerte != muerte.shift()).cumsum()[muerte])]
+    series = [{**_LINEA, "name": n, "encode": {"x": "Fecha", "y": n}, "z": z,
+               "lineStyle": {"width": ancho, "color": p[c]}, "itemStyle": {"color": p[c]}}
+              for n, c, ancho, z in (("S&P 500", "tinta", 1.5, 4), (corta, "bajista", 2, 3), (larga, "base", 2, 3))]
+    series[0]["markArea"] = {"silent": True, "itemStyle": {"color": p["rojo"], "opacity": 0.08}, "data": tramos}
+    opcion = {
+        "dataset": {"source": df},
+        "legend": {"top": 0},
+        "tooltip": {"trigger": "axis", "axisPointer": {"type": "cross"}, "valueFormatter": "%,.0f"},
+        "grid": _REJILLA,
+        "xAxis": {"type": "time"},
+        "yAxis": {**({"type": "log", "min": "dataMin", "max": "dataMax"} if log else {"type": "value", "scale": True}),
+                  "axisLabel": {"formatter": "%,.0f"}, "axisPointer": {"label": {"formatter": "%,.0f"}}},
+        "dataZoom": _ZOOM,
+        "series": series,
+    }
+    u = h.iloc[-1]
+    alt = (f"S&P 500 en {u['Cierre']:,.0f} puntos, {h['Cierre'].iloc[-1] / h['Cierre'].iloc[0] - 1:+.0%} desde "
+           f"{h.index[0]:%m-%Y} y {u['Cierre'] / u['SMA_L'] - 1:+.1%} frente a su media de {mb.SMA_LARGA} días")
+    return opcion, alt
+
+
+def sp500_caida(h, tema):
+    """Distancia del S&P 500 a su máximo histórico."""
+    p = _pal(tema)
+    nombre = "Desde el máximo"
+    df = h["Caida"].rename(nombre).round(4).rename_axis("Fecha").reset_index()
+    opcion = {
+        "dataset": {"source": df},
+        "tooltip": {"trigger": "axis", "valueFormatter": "percent"},
+        "grid": {**_REJILLA, "top": 24},
+        "xAxis": {"type": "time"},
+        "yAxis": {"type": "value", "max": 0, "axisLabel": {"formatter": "percent"}},
+        "series": [{**_LINEA, "name": nombre, "encode": {"x": "Fecha", "y": nombre},
+                    "lineStyle": {"width": 1.5, "color": p["rojo"]}, "itemStyle": {"color": p["rojo"]},
+                    "areaStyle": {"color": p["rojo"], "opacity": 0.15},
+                    "markLine": {"symbol": "none", "silent": True,
+                                 "lineStyle": {"color": p["eje"], "type": "solid", "width": 1},
+                                 "label": {"formatter": "−20 %", "position": "end", "color": p["secundaria"]},
+                                 "data": [{"yAxis": -0.2}]}}],
+    }
+    alt = (f"Caída del S&P 500 desde su máximo histórico: hoy {h['Caida'].iloc[-1]:.1%}; la mayor del periodo fue "
+           f"{h['Caida'].min():.0%} en {h['Caida'].idxmin():%m-%Y}")
+    return opcion, alt
+
+
+def _barras_signo(valores, positivo, negativo, formato, tema):
+    """Barras por año: azul sobre cero y rojo bajo cero, cada signo con su nombre en la leyenda."""
+    p = _pal(tema)
+    df = pd.DataFrame({"Año": valores.index.astype(str), positivo: valores.where(valores >= 0).values,
+                       negativo: valores.where(valores < 0).values})
+    return {
+        "dataset": {"source": df},
+        "legend": {"top": 0},
+        "tooltip": {"trigger": "axis", "axisPointer": {"type": "shadow"}, "valueFormatter": formato},
+        "grid": {**_REJILLA, "right": 24},
+        "xAxis": {"type": "category", "axisLine": {"onZero": True}, "axisTick": {"show": False},
+                  "axisLabel": {"hideOverlap": True}},
+        "yAxis": {"type": "value", "axisLabel": {"formatter": formato}},
+        "series": [{"type": "bar", "name": n, "stack": "anio", "encode": {"x": "Año", "y": n},
+                    "itemStyle": {"color": p[c]}} for n, c in ((positivo, "base"), (negativo, "rojo"))],
+    }
+
+
+def sp500_anual(rend, tema):
+    """Rendimiento del S&P 500 por año calendario (fracción, sin dividendos)."""
+    opcion = _barras_signo(rend.round(4), "Año al alza", "Año a la baja", "percent", tema)
+    alt = (f"Rendimiento anual del S&P 500: {(rend > 0).sum()} de {len(rend)} años al alza; mejor {rend.idxmax()} "
+           f"({rend.max():+.0%}), peor {rend.idxmin()} ({rend.min():+.0%})")
+    return opcion, alt
+
+
+def berkshire_crecimiento(res, tema):
+    """Valor de 1 dólar invertido a fines de 1964 en Berkshire y en el S&P 500 con dividendos, en escala log.
+    `res`: cambio anual en %, por año."""
+    p = _pal(tema)
+    nombres = {"berkshire": "Berkshire", "sp500": "S&P 500 con dividendos"}
+    valor = (1 + res / 100).cumprod()
+    valor.loc[res.index[0] - 1] = 1.0
+    valor = valor.sort_index().rename(columns=nombres).round(2)
+    df = valor.rename_axis("Año").reset_index().astype({"Año": str})
+    opcion = {
+        "dataset": {"source": df},
+        "legend": {"top": 0},
+        "tooltip": {"trigger": "axis", "axisPointer": {"type": "cross"}, "valueFormatter": "$%,.0f"},
+        "grid": {**_REJILLA, "left": 80, "right": 100},
+        "xAxis": {"type": "category", "boundaryGap": False},
+        "yAxis": {"type": "log", "min": 0.5, "axisLabel": {"formatter": "$%,.0f", "showMinLabel": False},
+                  "axisPointer": {"label": {"formatter": "$%,.0f"}}},
+        "series": [{**_LINEA, "name": n, "encode": {"x": "Año", "y": n},
+                    "lineStyle": {"width": 2, "color": p[c]}, "itemStyle": {"color": p[c]},
+                    "endLabel": {"show": True, "formatter": f"${valor[n].iloc[-1]:,.0f}", "color": p["tinta"]}}
+                   for n, c in (("Berkshire", "tinta"), ("S&P 500 con dividendos", "base"))],
+    }
+    b, s = valor.iloc[-1]
+    alt = (f"1 dólar invertido a fines de {valor.index[0]} valía a fines de {valor.index[-1]} unos ${b:,.0f} en "
+           f"Berkshire y ${s:,.0f} en el S&P 500 con dividendos")
+    return opcion, alt
+
+
+def berkshire_diferencia(res, tema):
+    """Diferencia anual entre Berkshire y el S&P 500 con dividendos, en puntos porcentuales."""
+    dif = (res["berkshire"] - res["sp500"]).round(1)
+    opcion = _barras_signo(dif, "Berkshire ganó al S&P 500", "Berkshire perdió contra el S&P 500", "%+.0f pp", tema)
+    alt = f"Berkshire superó al S&P 500 en {(dif > 0).sum()} de {len(dif)} años"
+    return opcion, alt
+
+
+def menciones(por_anio, desde, hasta, tema):
+    """Páginas por año que contienen lo buscado."""
+    p = _pal(tema)
+    df = (por_anio.reindex(range(desde, hasta + 1), fill_value=0).rename("Páginas").rename_axis("Año").reset_index()
+          .astype({"Año": str}))
+    opcion = {
+        "dataset": {"source": df},
+        "tooltip": {"trigger": "axis", "axisPointer": {"type": "shadow"}, "valueFormatter": "%d"},
+        "grid": {"top": 16, "bottom": 28, "left": 40, "right": 16},
+        "xAxis": {"type": "category", "axisTick": {"show": False}, "axisLabel": {"hideOverlap": True}},
+        "yAxis": {"type": "value", "minInterval": 1},
+        "series": [{"type": "bar", "name": "Páginas", "encode": {"x": "Año", "y": "Páginas"},
+                    "itemStyle": {"color": p["base"]}}],
+    }
+    return opcion, f"Páginas con la búsqueda por año; el que más tiene es {por_anio.idxmax()} ({por_anio.max()})"
+
+
+def empresa_roe(h, tema):
+    """Retorno sobre el patrimonio de una empresa por año fiscal, con las dos vallas de la carta de 1987."""
+    p = _pal(tema)
+    df = pd.DataFrame({"Año": h["fin"].dt.year.astype(str), "ROE": h["roe"].round(4).values})
+    vallas = [(0.20, "20 %: promedio exigido"), (0.15, "15 %: mínimo de cada año")]
+    opcion = {
+        "dataset": {"source": df},
+        "tooltip": {"trigger": "axis", "axisPointer": {"type": "shadow"}, "valueFormatter": "percent"},
+        "grid": {**_REJILLA, "top": 24, "right": 170},
+        "xAxis": {"type": "category", "axisTick": {"show": False}},
+        "yAxis": {"type": "value", "axisLabel": {"formatter": "percent"}},
+        "series": [{"type": "bar", "name": "ROE", "encode": {"x": "Año", "y": "ROE"}, "itemStyle": {"color": p["base"]},
+                    "markLine": {"symbol": "none", "silent": True,
+                                 "lineStyle": {"color": p["secundaria"], "type": "dashed", "width": 1},
+                                 "label": {"position": "end", "color": p["tinta"]},
+                                 "data": [{"yAxis": v, "label": {"formatter": t}} for v, t in vallas]}}],
+    }
+    roe = h["roe"].dropna()
+    alt = (f"Retorno sobre el patrimonio por año: promedio {roe.mean():.0%}, mínimo {roe.min():.0%} en "
+           f"{h.loc[roe.idxmin(), 'fin'].year}" if len(roe) else "Retorno sobre el patrimonio: sin datos")
+    return opcion, alt
+
+
+def empresa_ganancias(h, tema):
+    """Utilidad neta y ganancias del dueño por año fiscal, en miles de millones de dólares."""
+    p = _pal(tema)
+    nombres = {"utilidad": "Utilidad neta", "dueno": "Ganancias del dueño"}
+    df = (h[["utilidad", "dueno"]] / 1e9).round(2).rename(columns=nombres)
+    df.insert(0, "Año", h["fin"].dt.year.astype(str).values)
+    opcion = {
+        "dataset": {"source": df},
+        "legend": {"top": 0},
+        "tooltip": {"trigger": "axis", "axisPointer": {"type": "shadow"}, "valueFormatter": "$%,.2f mil M"},
+        "grid": {**_REJILLA, "right": 24},
+        "xAxis": {"type": "category", "axisTick": {"show": False}},
+        "yAxis": {"type": "value", "axisLabel": {"formatter": "$%,.1f mil M"}},
+        "series": [{"type": "bar", "name": n, "encode": {"x": "Año", "y": n}, "itemStyle": {"color": p[c]}}
+                   for n, c in (("Utilidad neta", "base"), ("Ganancias del dueño", "bajista"))],
+    }
+    d = h["dueno"].dropna()
+    alt = (f"Utilidad neta y ganancias del dueño por año; las ganancias del dueño del último año fueron "
+           f"US${d.iloc[-1] / 1e9:,.1f} mil millones" if len(d) else "Utilidad neta por año")
     return opcion, alt

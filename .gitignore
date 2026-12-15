@@ -8,6 +8,11 @@ datos/cache/
 salidas/
 # Registro local de las proyecciones de cada día (lo escribe el panel)
 datos/seguimiento/
+# Informes y cartas de Berkshire Hathaway (se descargan con berkshire.py) y libros agregados con --libro, que
+# tienen derechos de autor: quedan solo en este equipo
+datos/berkshire/
+# Estados financieros y precios del buscador de oportunidades: se descargan con oportunidades.py
+datos/oportunidades/
 
 # Configuración local
 .streamlit/secrets.toml
